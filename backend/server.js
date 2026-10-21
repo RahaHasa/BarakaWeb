@@ -11,6 +11,7 @@ const jwtSecret = process.env.JWT_SECRET || 'baraka-development-secret-change-me
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const publicUser = (user) => ({ id: user.id, name: user.name, email: user.email, role: user.role, isActive: Boolean(user.is_active) });
 const roleNames = { admin: 'Руководитель цеха', manager: 'Руководитель цеха', technologist: 'Технолог', otk: 'ОТК-оператор', sanitation: 'Сотрудник по дезинфекции', dryer: 'Сотрудник сушилки', shipping: 'Сотрудник отгрузки', operator: 'ОТК-оператор', laboratory: 'Технолог' };
+const allowedRoles = ['manager', 'technologist', 'otk', 'sanitation', 'dryer', 'shipping'];
 
 app.use(express.json({ limit: '1mb' }));
 app.get('/api/health', (_req, res) => res.json({ status: 'ok', service: 'baraka-control', database: 'sqlite' }));
@@ -76,7 +77,7 @@ app.get('/api/users', auth, onlyAdmin, (_req, res) => res.json({ users: db.prepa
 app.post('/api/users', auth, onlyAdmin, (req, res) => {
   const { name, email, password, role = 'technologist' } = req.body;
   if (!name?.trim() || !email?.trim() || !password || password.length < 8) return res.status(400).json({ message: 'Имя, email и пароль от 8 символов обязательны' });
-  if (!['manager', 'technologist', 'otk', 'sanitation', 'dryer', 'shipping'].includes(role)) return res.status(400).json({ message: 'Недопустимая роль' });
+  if (!allowedRoles.includes(role)) return res.status(400).json({ message: 'Недопустимая роль' });
   try {
     const result = db.prepare('INSERT INTO users (name,email,password_hash,role) VALUES (?,?,?,?)')
       .run(name.trim(), email.trim(), bcrypt.hashSync(password, 10), role);
@@ -146,7 +147,7 @@ app.post('/api/capa', auth, (req, res) => {
 });
 app.patch('/api/users/:id', auth, onlyAdmin, (req, res) => {
   const { role, isActive } = req.body;
-  if (role && !Object.keys({ admin: 1, technologist: 1, operator: 1, laboratory: 1 }).includes(role)) return res.status(400).json({ message: 'Недопустимая роль' });
+  if (role && !allowedRoles.includes(role) && role !== 'admin') return res.status(400).json({ message: 'Недопустимая роль' });
   db.prepare('UPDATE users SET role = COALESCE(?, role), is_active = COALESCE(?, is_active) WHERE id = ?').run(role || null, isActive === undefined ? null : Number(Boolean(isActive)), req.params.id);
   res.json({ message: 'Пользователь обновлён' });
 });

@@ -144,4 +144,48 @@ if (!admin) {
     .run('Администратор', 'admin@baraka.kz', bcrypt.hashSync('Baraka123!', 10), 'admin');
 }
 
+const demoUsers = [
+  ['Айдана Сарсенова', 'technologist@baraka.kz', 'technologist'],
+  ['Данияр Ибрагимов', 'otk@baraka.kz', 'otk'],
+  ['Меруерт Ермекова', 'sanitation@baraka.kz', 'sanitation'],
+  ['Руслан Омаров', 'dryer@baraka.kz', 'dryer'],
+  ['Алия Нуртаева', 'shipping@baraka.kz', 'shipping']
+];
+const insertUser = db.prepare('INSERT INTO users (name,email,password_hash,role) VALUES (?,?,?,?)');
+demoUsers.forEach(([name, email, role]) => {
+  if (!db.prepare('SELECT id FROM users WHERE email=?').get(email)) {
+    insertUser.run(name, email, bcrypt.hashSync('Baraka123!', 10), role);
+  }
+});
+
+const demoPartyNumber = `БК-${new Date().toISOString().slice(0, 10).replaceAll('-', '')}-01`;
+const existingDemoParty = db.prepare('SELECT id FROM parties WHERE number=?').get(demoPartyNumber);
+if (!existingDemoParty) {
+  const manager = db.prepare("SELECT id FROM users WHERE role='admin' LIMIT 1").get();
+  const technologist = db.prepare("SELECT id FROM users WHERE role='technologist' LIMIT 1").get();
+  const otk = db.prepare("SELECT id FROM users WHERE role='otk' LIMIT 1").get();
+  const dryer = db.prepare("SELECT id FROM users WHERE role='dryer' LIMIT 1").get();
+  const shipping = db.prepare("SELECT id FROM users WHERE role='shipping' LIMIT 1").get();
+  const party = db.prepare('INSERT INTO parties (number,product,status,created_by) VALUES (?,?,?,?)')
+    .run(demoPartyNumber, 'Био-курт 90 г', 'in_progress', manager.id);
+  const partyId = party.lastInsertRowid;
+  const today = new Date().toISOString().slice(0, 10);
+  const demoReports = [
+    ['manager', manager.id, 'accepted', { planKg: 2000, actualOutputKg: 1800, curdKg: 2500, saltKg: 75, finishedKg: 1800, packedKg: 1750, defectKg: 12, productionLossKg: 38, staffPlanned: 5, staffActual: 5, downtimeMinutes: 18, planPercent: 90 }],
+    ['technologist', technologist.id, 'submitted', { supplier: 'ТОО «Сүт-Асыл»', rawBatch: 'СА-2110-04', receivedKg: 2500, temperature: 4.2, ph: 4.55, moisture: 72.1, decision: 'Принят', mixMoisture: 70.8, mixPh: 4.62 }],
+    ['otk', otk.id, 'submitted', { stage: 'После сушки', samples: 12, samplingPoint: 'Линия №1', color: 'Соответствует', odor: 'Соответствует', appearance: 'Соответствует', massNominal: 90, massActual: 89.6, defectCount: 2, holdKg: 12, result: 'Дополнительная проверка' }],
+    ['dryer', dryer.id, 'submitted', { dryerNumber: 'С-02', size: '90 г', pieces: 20000, loadKg: 2100, trays: 84, temperature: 58.5, humidity: 18.4, stopDurationMinutes: 18, afterKg: 1800, lossPercent: 14.3, status: 'Ожидает контроля' }],
+    ['shipping', shipping.id, 'submitted', { product: 'Био-курт 90 г', boxes: 72, packages: 1440, netMassKg: 129.6, otkStatus: 'Допущен', finalResult: 'Отгружено', buyer: 'Торговая сеть «Береке»', invoice: 'НК-2110-18' }]
+  ];
+  const insertReport = db.prepare('INSERT INTO reports (type,author_id,party_id,shift,status,payload_json,comment) VALUES (?,?,?,?,?,?,?)');
+  const insertHistory = db.prepare('INSERT INTO report_history (report_id,changed_by,action,payload_json) VALUES (?,?,?,?)');
+  demoReports.forEach(([type, authorId, status, payload]) => {
+    const report = insertReport.run(type, authorId, partyId, 'day', status, JSON.stringify(payload), 'Демонстрационная запись для проверки системы');
+    insertHistory.run(report.lastInsertRowid, authorId, 'created', JSON.stringify(payload));
+  });
+  const reportId = db.prepare("SELECT id FROM reports WHERE type='otk' AND party_id=? ORDER BY id DESC LIMIT 1").get(partyId);
+  db.prepare('INSERT INTO capa_actions (report_id,description,stage,quantity,cause_assumed,immediate_action,responsible_id,due_date,status) VALUES (?,?,?,?,?,?,?,?,?)')
+    .run(reportId.id, 'Повторно проверить две упаковки с нарушением геометрии', 'После сушки', 12, 'Неравномерная укладка на лотке', 'Партия помещена на удержание', technologist.id, today, 'open');
+}
+
 export default db;
