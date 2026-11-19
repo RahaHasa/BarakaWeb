@@ -43,8 +43,21 @@ db.exec(`
     product TEXT NOT NULL DEFAULT 'Био-курт',
     status TEXT NOT NULL DEFAULT 'in_progress',
     created_by INTEGER NOT NULL REFERENCES users(id),
+    supplier_id INTEGER REFERENCES suppliers(id),
+    work_date TEXT NOT NULL DEFAULT (date('now')),
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
   );
+  CREATE TABLE IF NOT EXISTS suppliers (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    raw_material TEXT NOT NULL CHECK (raw_material IN ('curd','suzme','salt','packaging','other')),
+    work_date TEXT NOT NULL DEFAULT (date('now')),
+    contact TEXT,
+    note TEXT,
+    created_by INTEGER NOT NULL REFERENCES users(id),
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+  );
+  CREATE INDEX IF NOT EXISTS idx_suppliers_date ON suppliers(work_date);
   CREATE TABLE IF NOT EXISTS reports (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     type TEXT NOT NULL,
@@ -54,6 +67,8 @@ db.exec(`
     status TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('draft','submitted','accepted','returned')),
     payload_json TEXT NOT NULL DEFAULT '{}',
     comment TEXT,
+    is_demo INTEGER NOT NULL DEFAULT 0,
+    work_date TEXT NOT NULL DEFAULT (date('now')),
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
   );
@@ -66,6 +81,14 @@ db.exec(`
     payload_json TEXT NOT NULL,
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
   );
+  CREATE TABLE IF NOT EXISTS report_access_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    report_id INTEGER NOT NULL REFERENCES reports(id),
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    action TEXT NOT NULL DEFAULT 'opened',
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+  );
+  CREATE INDEX IF NOT EXISTS idx_report_access_report ON report_access_log(report_id, created_at);
   CREATE TABLE IF NOT EXISTS measurements (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     report_id INTEGER NOT NULL REFERENCES reports(id),
@@ -94,6 +117,90 @@ db.exec(`
     status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open','in_progress','closed')),
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
   );
+  CREATE TABLE IF NOT EXISTS system_meta (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS notifications (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    actor_id INTEGER NOT NULL REFERENCES users(id),
+    recipient_role TEXT,
+    title TEXT NOT NULL,
+    message TEXT NOT NULL,
+    link TEXT,
+    work_date TEXT,
+    is_read INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+  );
+  CREATE INDEX IF NOT EXISTS idx_notifications_created ON notifications(created_at);
+`);
+
+const tableColumns = (table) => db.prepare(`PRAGMA table_info(${table})`).all().map(column => column.name);
+if (!tableColumns('reports').includes('is_demo')) db.exec('ALTER TABLE reports ADD COLUMN is_demo INTEGER NOT NULL DEFAULT 0');
+if (!tableColumns('parties').includes('supplier_id')) db.exec('ALTER TABLE parties ADD COLUMN supplier_id INTEGER REFERENCES suppliers(id)');
+if (!tableColumns('parties').includes('is_demo')) db.exec('ALTER TABLE parties ADD COLUMN is_demo INTEGER NOT NULL DEFAULT 0');
+if (!tableColumns('journal_entries').includes('is_demo')) db.exec('ALTER TABLE journal_entries ADD COLUMN is_demo INTEGER NOT NULL DEFAULT 0');
+if (!tableColumns('reports').includes('work_date')) {
+  db.exec("ALTER TABLE reports ADD COLUMN work_date TEXT NOT NULL DEFAULT '1970-01-01'");
+  db.exec("UPDATE reports SET work_date=substr(created_at,1,10) WHERE work_date='1970-01-01'");
+}
+if (!tableColumns('parties').includes('work_date')) {
+  db.exec("ALTER TABLE parties ADD COLUMN work_date TEXT NOT NULL DEFAULT '1970-01-01'");
+  db.exec("UPDATE parties SET work_date=substr(created_at,1,10) WHERE work_date='1970-01-01'");
+}
+if (!db.prepare("SELECT value FROM system_meta WHERE key='demo_data_migrated'").get()) {
+  db.exec('UPDATE reports SET is_demo=1; UPDATE parties SET is_demo=1; UPDATE journal_entries SET is_demo=1;');
+  db.prepare("INSERT INTO system_meta (key,value) VALUES ('demo_data_migrated','1')").run();
+}
+if (!db.prepare("SELECT value FROM system_meta WHERE key='party_number_format_v2'").get()) {
+  const legacyParties = db.prepare("SELECT id,number FROM parties WHERE length(number)=11").all();
+  const updateParty = db.prepare('UPDATE parties SET number=? WHERE id=?');
+  const updateReports = db.prepare('SELECT id,payload_json FROM reports WHERE party_id=?');
+  const updateReport = db.prepare('UPDATE reports SET payload_json=? WHERE id=?');
+  legacyParties.forEach((party) => {
+    const suffix = Number(party.number.slice(-3));
+    const nextSuffix = suffix >= 101 && suffix <= 109 ? suffix - 90 : suffix >= 1 && suffix <= 9 ? suffix : null;
+    if (nextSuffix === null) return;
+    const nextNumber = `${party.number.slice(0, -3)}${String(nextSuffix).padStart(2, '0')}`;
+    if (db.prepare('SELECT id FROM parties WHERE number=? AND id<>?').get(nextNumber, party.id)) return;
+    updateParty.run(nextNumber, party.id);
+    updateReports.all(party.id).forEach((report) => {
+      const payload = JSON.parse(report.payload_json);
+      if (payload.partyNumber === party.number) payload.partyNumber = nextNumber;
+      updateReport.run(JSON.stringify(payload), report.id);
+    });
+  });
+  db.prepare("INSERT INTO system_meta (key,value) VALUES ('party_number_format_v2','1')").run();
+}
+if (!db.prepare("SELECT value FROM system_meta WHERE key='party_number_product_alignment_v3'").get()) {
+  const parties = db.prepare("SELECT id,number,product FROM parties WHERE length(number)=10").all();
+  const updateParty = db.prepare('UPDATE parties SET number=? WHERE id=?');
+  const reports = db.prepare('SELECT id,payload_json FROM reports WHERE party_id=?');
+  const updateReport = db.prepare('UPDATE reports SET payload_json=? WHERE id=?');
+  parties.forEach((party) => {
+    const suffix = Number(party.number.slice(-2));
+    const isCurd = party.product.toLowerCase().includes('твор');
+    const isSuzme = party.product.toLowerCase().includes('суз');
+    const nextSuffix = isCurd && suffix >= 11 && suffix <= 19 ? suffix - 10 : isSuzme && suffix >= 1 && suffix <= 9 ? suffix + 10 : null;
+    if (nextSuffix === null) return;
+    const nextNumber = `${party.number.slice(0, -2)}${String(nextSuffix).padStart(2, '0')}`;
+    if (db.prepare('SELECT id FROM parties WHERE number=? AND id<>?').get(nextNumber, party.id)) return;
+    updateParty.run(nextNumber, party.id);
+    reports.all(party.id).forEach((report) => {
+      const payload = JSON.parse(report.payload_json);
+      if (payload.partyNumber === party.number) payload.partyNumber = nextNumber;
+      updateReport.run(JSON.stringify(payload), report.id);
+    });
+  });
+  db.prepare("INSERT INTO system_meta (key,value) VALUES ('party_number_product_alignment_v3','1')").run();
+}
+db.exec(`
+  DELETE FROM capa_actions WHERE report_id IN (SELECT id FROM reports WHERE is_demo=1);
+  DELETE FROM report_history WHERE report_id IN (SELECT id FROM reports WHERE is_demo=1);
+  DELETE FROM measurements WHERE report_id IN (SELECT id FROM reports WHERE is_demo=1);
+  DELETE FROM reports WHERE is_demo=1;
+  DELETE FROM journal_entries WHERE is_demo=1;
+  DELETE FROM parties WHERE is_demo=1;
 `);
 
 const userTable = db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='users'").get();
@@ -158,34 +265,16 @@ demoUsers.forEach(([name, email, role]) => {
   }
 });
 
-const demoPartyNumber = `БК-${new Date().toISOString().slice(0, 10).replaceAll('-', '')}-01`;
-const existingDemoParty = db.prepare('SELECT id FROM parties WHERE number=?').get(demoPartyNumber);
-if (!existingDemoParty) {
-  const manager = db.prepare("SELECT id FROM users WHERE role='admin' LIMIT 1").get();
-  const technologist = db.prepare("SELECT id FROM users WHERE role='technologist' LIMIT 1").get();
-  const otk = db.prepare("SELECT id FROM users WHERE role='otk' LIMIT 1").get();
-  const dryer = db.prepare("SELECT id FROM users WHERE role='dryer' LIMIT 1").get();
-  const shipping = db.prepare("SELECT id FROM users WHERE role='shipping' LIMIT 1").get();
-  const party = db.prepare('INSERT INTO parties (number,product,status,created_by) VALUES (?,?,?,?)')
-    .run(demoPartyNumber, 'Био-курт 90 г', 'in_progress', manager.id);
-  const partyId = party.lastInsertRowid;
-  const today = new Date().toISOString().slice(0, 10);
-  const demoReports = [
-    ['manager', manager.id, 'accepted', { planKg: 2000, actualOutputKg: 1800, curdKg: 2500, saltKg: 75, finishedKg: 1800, packedKg: 1750, defectKg: 12, productionLossKg: 38, staffPlanned: 5, staffActual: 5, downtimeMinutes: 18, planPercent: 90 }],
-    ['technologist', technologist.id, 'submitted', { supplier: 'ТОО «Сүт-Асыл»', rawBatch: 'СА-2110-04', receivedKg: 2500, temperature: 4.2, ph: 4.55, moisture: 72.1, decision: 'Принят', mixMoisture: 70.8, mixPh: 4.62 }],
-    ['otk', otk.id, 'submitted', { stage: 'После сушки', samples: 12, samplingPoint: 'Линия №1', color: 'Соответствует', odor: 'Соответствует', appearance: 'Соответствует', massNominal: 90, massActual: 89.6, defectCount: 2, holdKg: 12, result: 'Дополнительная проверка' }],
-    ['dryer', dryer.id, 'submitted', { dryerNumber: 'С-02', size: '90 г', pieces: 20000, loadKg: 2100, trays: 84, temperature: 58.5, humidity: 18.4, stopDurationMinutes: 18, afterKg: 1800, lossPercent: 14.3, status: 'Ожидает контроля' }],
-    ['shipping', shipping.id, 'submitted', { product: 'Био-курт 90 г', boxes: 72, packages: 1440, netMassKg: 129.6, otkStatus: 'Допущен', finalResult: 'Отгружено', buyer: 'Торговая сеть «Береке»', invoice: 'НК-2110-18' }]
-  ];
-  const insertReport = db.prepare('INSERT INTO reports (type,author_id,party_id,shift,status,payload_json,comment) VALUES (?,?,?,?,?,?,?)');
-  const insertHistory = db.prepare('INSERT INTO report_history (report_id,changed_by,action,payload_json) VALUES (?,?,?,?)');
-  demoReports.forEach(([type, authorId, status, payload]) => {
-    const report = insertReport.run(type, authorId, partyId, 'day', status, JSON.stringify(payload), 'Демонстрационная запись для проверки системы');
-    insertHistory.run(report.lastInsertRowid, authorId, 'created', JSON.stringify(payload));
-  });
-  const reportId = db.prepare("SELECT id FROM reports WHERE type='otk' AND party_id=? ORDER BY id DESC LIMIT 1").get(partyId);
-  db.prepare('INSERT INTO capa_actions (report_id,description,stage,quantity,cause_assumed,immediate_action,responsible_id,due_date,status) VALUES (?,?,?,?,?,?,?,?,?)')
-    .run(reportId.id, 'Повторно проверить две упаковки с нарушением геометрии', 'После сушки', 12, 'Неравномерная укладка на лотке', 'Партия помещена на удержание', technologist.id, today, 'open');
-}
+const additionalUsers = [
+  ['Директор производства', 'director@baraka.kz', 'manager'],
+  ['Бекзат Ахметов', 'raw.materials@baraka.kz', 'technologist'],
+  ['Нурлан Касымов', 'packaging@baraka.kz', 'otk'],
+  ['Жанар Тлеубаева', 'warehouse@baraka.kz', 'shipping']
+];
+additionalUsers.forEach(([name, email, role]) => {
+  if (!db.prepare('SELECT id FROM users WHERE email=?').get(email)) {
+    insertUser.run(name, email, bcrypt.hashSync('Baraka123!', 10), role);
+  }
+});
 
 export default db;
