@@ -182,6 +182,7 @@ app.get('/api/suppliers', auth, (req, res) => {
     FROM suppliers s JOIN users u ON u.id=s.created_by WHERE s.work_date=? ORDER BY s.created_at DESC`).all(date) });
 });
 app.post('/api/suppliers', auth, (req, res) => {
+  if (!['admin', 'manager'].includes(req.user.role)) return res.status(403).json({ message: 'Создавать поставщиков может только директор или администратор' });
   const { name, rawMaterial = 'other', contact = '', note = '' } = req.body;
   const workDate = /^\d{4}-\d{2}-\d{2}$/.test(req.body.workDate || '') ? req.body.workDate : new Date().toISOString().slice(0, 10);
   if (!name?.trim() || !['curd', 'suzme', 'salt', 'packaging', 'other'].includes(rawMaterial)) return res.status(400).json({ message: 'Название и вид сырья обязательны' });
@@ -190,6 +191,7 @@ app.post('/api/suppliers', auth, (req, res) => {
   res.status(201).json({ supplier: db.prepare('SELECT id,name,raw_material as rawMaterial,work_date as workDate,contact,note FROM suppliers WHERE id=?').get(result.lastInsertRowid) });
 });
 app.delete('/api/suppliers/:id', auth, (req, res) => {
+  if (!['admin', 'manager'].includes(req.user.role)) return res.status(403).json({ message: 'Удалять поставщиков может только директор или администратор' });
   const result = db.prepare('DELETE FROM suppliers WHERE id=?').run(req.params.id);
   if (!result.changes) return res.status(404).json({ message: 'Поставщик не найден' });
   res.json({ message: 'Поставщик удалён' });
