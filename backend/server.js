@@ -151,10 +151,10 @@ app.post('/api/users', auth, onlyAdmin, (req, res) => {
 app.get('/api/parties', auth, (req, res) => {
   const date = /^\d{4}-\d{2}-\d{2}$/.test(req.query.date || '') ? req.query.date : null;
   const rawMaterial = ['curd', 'suzme'].includes(req.query.rawMaterial) ? req.query.rawMaterial : null;
-  const conditions = ['is_demo=0']; const params = [];
-  if (date) { conditions.push('work_date=?'); params.push(date); }
-  if (rawMaterial) conditions.push(rawMaterial === 'suzme' ? "length(number)=10 AND number GLOB '*1[1-9]'" : "length(number)=10 AND number GLOB '*0[1-9]'");
-  const parties = db.prepare(`SELECT p.id,p.number,p.product,p.status,p.supplier_id as supplierId,s.name as supplierName,p.work_date as workDate,p.created_at as createdAt FROM parties p LEFT JOIN suppliers s ON s.id=p.supplier_id WHERE p.${conditions.join(' AND p.')} ORDER BY p.number`).all(...params);
+  const conditions = ['p.is_demo=0']; const params = [];
+  if (date) { conditions.push('p.work_date=?'); params.push(date); }
+  if (rawMaterial) conditions.push(rawMaterial === 'suzme' ? "length(p.number)=10 AND p.number GLOB '*1[1-9]'" : "length(p.number)=10 AND p.number GLOB '*0[1-9]'");
+  const parties = db.prepare(`SELECT p.id,p.number,p.product,p.status,p.supplier_id as supplierId,s.name as supplierName,p.work_date as workDate,p.created_at as createdAt FROM parties p LEFT JOIN suppliers s ON s.id=p.supplier_id WHERE ${conditions.join(' AND ')} ORDER BY p.number`).all(...params);
   res.json({ parties });
 });
 app.get('/api/parties/:id/traceability', auth, (req, res) => {
