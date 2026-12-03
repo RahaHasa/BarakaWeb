@@ -7,6 +7,9 @@ import db from '../database/db.js';
 
 const app = express();
 const port = process.env.PORT || 3001;
+if (process.env.NODE_ENV === 'production' && (!process.env.JWT_SECRET || process.env.JWT_SECRET.length < 32)) {
+  throw new Error('Production requires JWT_SECRET with at least 32 characters');
+}
 const jwtSecret = process.env.JWT_SECRET || 'baraka-development-secret-change-me';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const publicUser = (user) => ({ id: user.id, name: user.name, email: user.email, role: user.role, isActive: Boolean(user.is_active) });
@@ -178,17 +181,28 @@ app.get('/api/parties/:id/traceability', auth, (req, res) => {
 });
 app.get('/api/suppliers', auth, (req, res) => {
   const date = /^\d{4}-\d{2}-\d{2}$/.test(req.query.date || '') ? req.query.date : new Date().toISOString().slice(0, 10);
-  res.json({ suppliers: db.prepare(`SELECT s.id,s.name,s.raw_material as rawMaterial,s.work_date as workDate,s.contact,s.note,s.created_at as createdAt,u.name as author
+  res.json({ suppliers: db.prepare(`SELECT s.id,s.name,s.raw_material as rawMaterial,s.work_date as workDate,s.contact,s.note,s.collection_place as collectionPlace,s.rating,s.rating_note as ratingNote,s.created_at as createdAt,u.name as author
     FROM suppliers s JOIN users u ON u.id=s.created_by WHERE s.work_date=? ORDER BY s.created_at DESC`).all(date) });
 });
 app.post('/api/suppliers', auth, (req, res) => {
   if (!['admin', 'manager'].includes(req.user.role)) return res.status(403).json({ message: 'Создавать поставщиков может только директор или администратор' });
-  const { name, rawMaterial = 'other', contact = '', note = '' } = req.body;
+  const { name, rawMaterial = 'other', contact = '', note = '', collectionPlace = 'Основная точка приёмки' } = req.body;
   const workDate = /^\d{4}-\d{2}-\d{2}$/.test(req.body.workDate || '') ? req.body.workDate : new Date().toISOString().slice(0, 10);
   if (!name?.trim() || !['curd', 'suzme', 'salt', 'packaging', 'other'].includes(rawMaterial)) return res.status(400).json({ message: 'Название и вид сырья обязательны' });
-  const result = db.prepare('INSERT INTO suppliers (name,raw_material,work_date,contact,note,created_by) VALUES (?,?,?,?,?,?)').run(name.trim(), rawMaterial, workDate, contact.trim(), note.trim(), req.user.id);
+  const result = db.prepare('INSERT INTO suppliers (name,raw_material,work_date,contact,note,collection_place,created_by) VALUES (?,?,?,?,?,?,?)').run(name.trim(), rawMaterial, workDate, contact.trim(), note.trim(), collectionPlace.trim() || 'Основная точка приёмки', req.user.id);
   addNotification(req.user.id, 'Добавлен поставщик', `${req.user.name}: ${name.trim()} · ${workDate}`, 'suppliers', workDate);
-  res.status(201).json({ supplier: db.prepare('SELECT id,name,raw_material as rawMaterial,work_date as workDate,contact,note FROM suppliers WHERE id=?').get(result.lastInsertRowid) });
+  res.status(201).json({ supplier: db.prepare('SELECT id,name,raw_material as rawMaterial,work_date as workDate,contact,note,collection_place as collectionPlace,rating,rating_note as ratingNote FROM suppliers WHERE id=?').get(result.lastInsertRowid) });
+});
+app.patch('/api/suppliers/:id/rating', auth, (req, res) => {
+  if (!['admin', 'manager', 'technologist'].includes(req.user.role)) return res.status(403).json({ message: 'Рейтинг поставщика может ставить только технолог или директор' });
+  const rating = Number(req.body.rating);
+  if (!Number.isInteger(rating) || rating < 1 || rating > 5) return res.status(400).json({ message: 'Рейтинг должен быть от 1 до 5' });
+  const supplier = db.prepare('SELECT id FROM suppliers WHERE id=?').get(req.params.id);
+  if (!supplier) return res.status(404).json({ message: 'Поставщик не найден' });
+  const ratingNote = String(req.body.ratingNote || '').trim();
+  db.prepare('UPDATE suppliers SET rating=?,rating_note=? WHERE id=?').run(rating, ratingNote, req.params.id);
+  addNotification(req.user.id, 'Оценён поставщик', `${req.user.name}: рейтинг ${rating}/5 поставщика №${req.params.id}`, 'suppliers');
+  res.json({ supplier: db.prepare('SELECT id,name,rating,rating_note as ratingNote FROM suppliers WHERE id=?').get(req.params.id) });
 });
 app.delete('/api/suppliers/:id', auth, (req, res) => {
   if (!['admin', 'manager'].includes(req.user.role)) return res.status(403).json({ message: 'Удалять поставщиков может только директор или администратор' });

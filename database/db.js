@@ -1,10 +1,13 @@
 import { DatabaseSync } from 'node:sqlite';
 import bcrypt from 'bcryptjs';
+import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const db = new DatabaseSync(path.join(__dirname, 'baraka.sqlite'));
+const databasePath = process.env.DB_PATH || path.join(__dirname, 'baraka.sqlite');
+fs.mkdirSync(path.dirname(databasePath), { recursive: true });
+const db = new DatabaseSync(databasePath);
 db.exec('PRAGMA journal_mode = WAL');
 db.exec(`
   CREATE TABLE IF NOT EXISTS users (
@@ -140,6 +143,9 @@ if (!tableColumns('reports').includes('is_demo')) db.exec('ALTER TABLE reports A
 if (!tableColumns('parties').includes('supplier_id')) db.exec('ALTER TABLE parties ADD COLUMN supplier_id INTEGER REFERENCES suppliers(id)');
 if (!tableColumns('parties').includes('is_demo')) db.exec('ALTER TABLE parties ADD COLUMN is_demo INTEGER NOT NULL DEFAULT 0');
 if (!tableColumns('journal_entries').includes('is_demo')) db.exec('ALTER TABLE journal_entries ADD COLUMN is_demo INTEGER NOT NULL DEFAULT 0');
+if (!tableColumns('suppliers').includes('collection_place')) db.exec("ALTER TABLE suppliers ADD COLUMN collection_place TEXT NOT NULL DEFAULT 'Основная точка приёмки'");
+if (!tableColumns('suppliers').includes('rating')) db.exec('ALTER TABLE suppliers ADD COLUMN rating INTEGER NOT NULL DEFAULT 0');
+if (!tableColumns('suppliers').includes('rating_note')) db.exec("ALTER TABLE suppliers ADD COLUMN rating_note TEXT NOT NULL DEFAULT ''");
 if (!tableColumns('reports').includes('work_date')) {
   db.exec("ALTER TABLE reports ADD COLUMN work_date TEXT NOT NULL DEFAULT '1970-01-01'");
   db.exec("UPDATE reports SET work_date=substr(created_at,1,10) WHERE work_date='1970-01-01'");
@@ -245,36 +251,35 @@ const journalSeed = [
 const insertJournal = db.prepare('INSERT OR IGNORE INTO journals (code,title,description,category) VALUES (?,?,?,?)');
 journalSeed.forEach((journal) => insertJournal.run(...journal));
 
-const admin = db.prepare('SELECT id FROM users WHERE email = ?').get('admin@baraka.kz');
-if (!admin) {
-  db.prepare('INSERT INTO users (name,email,password_hash,role) VALUES (?,?,?,?)')
-    .run('Администратор', 'admin@baraka.kz', bcrypt.hashSync('Baraka123!', 10), 'admin');
-}
-
-const demoUsers = [
-  ['Айдана Сарсенова', 'technologist@baraka.kz', 'technologist'],
-  ['Данияр Ибрагимов', 'otk@baraka.kz', 'otk'],
-  ['Меруерт Ермекова', 'sanitation@baraka.kz', 'sanitation'],
-  ['Руслан Омаров', 'dryer@baraka.kz', 'dryer'],
-  ['Алия Нуртаева', 'shipping@baraka.kz', 'shipping']
-];
 const insertUser = db.prepare('INSERT INTO users (name,email,password_hash,role) VALUES (?,?,?,?)');
-demoUsers.forEach(([name, email, role]) => {
-  if (!db.prepare('SELECT id FROM users WHERE email=?').get(email)) {
-    insertUser.run(name, email, bcrypt.hashSync('Baraka123!', 10), role);
+if (process.env.NODE_ENV === 'production') {
+  if (!db.prepare("SELECT id FROM users WHERE role='admin'").get()) {
+    const email = process.env.BOOTSTRAP_ADMIN_EMAIL?.trim().toLowerCase();
+    const password = process.env.BOOTSTRAP_ADMIN_PASSWORD;
+    if (!email || !password || password.length < 12) {
+      throw new Error('First production startup requires BOOTSTRAP_ADMIN_EMAIL and BOOTSTRAP_ADMIN_PASSWORD (12+ characters)');
+    }
+    insertUser.run('Администратор', email, bcrypt.hashSync(password, 10), 'admin');
   }
-});
-
-const additionalUsers = [
-  ['Директор производства', 'director@baraka.kz', 'manager'],
-  ['Бекзат Ахметов', 'raw.materials@baraka.kz', 'technologist'],
-  ['Нурлан Касымов', 'packaging@baraka.kz', 'otk'],
-  ['Жанар Тлеубаева', 'warehouse@baraka.kz', 'shipping']
-];
-additionalUsers.forEach(([name, email, role]) => {
-  if (!db.prepare('SELECT id FROM users WHERE email=?').get(email)) {
-    insertUser.run(name, email, bcrypt.hashSync('Baraka123!', 10), role);
-  }
-});
+} else {
+  const admin = db.prepare('SELECT id FROM users WHERE email = ?').get('admin@baraka.kz');
+  if (!admin) insertUser.run('Администратор', 'admin@baraka.kz', bcrypt.hashSync('Baraka123!', 10), 'admin');
+  const demoUsers = [
+    ['Айдана Сарсенова', 'technologist@baraka.kz', 'technologist'],
+    ['Данияр Ибрагимов', 'otk@baraka.kz', 'otk'],
+    ['Меруерт Ермекова', 'sanitation@baraka.kz', 'sanitation'],
+    ['Руслан Омаров', 'dryer@baraka.kz', 'dryer'],
+    ['Алия Нуртаева', 'shipping@baraka.kz', 'shipping'],
+    ['Директор производства', 'director@baraka.kz', 'manager'],
+    ['Бекзат Ахметов', 'raw.materials@baraka.kz', 'technologist'],
+    ['Нурлан Касымов', 'packaging@baraka.kz', 'otk'],
+    ['Жанар Тлеубаева', 'warehouse@baraka.kz', 'shipping']
+  ];
+  demoUsers.forEach(([name, email, role]) => {
+    if (!db.prepare('SELECT id FROM users WHERE email=?').get(email)) {
+      insertUser.run(name, email, bcrypt.hashSync('Baraka123!', 10), role);
+    }
+  });
+}
 
 export default db;
