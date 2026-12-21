@@ -47,6 +47,7 @@ db.exec(`
     status TEXT NOT NULL DEFAULT 'in_progress',
     created_by INTEGER NOT NULL REFERENCES users(id),
     supplier_id INTEGER REFERENCES suppliers(id),
+    received_kg REAL CHECK (received_kg IS NULL OR received_kg > 0),
     work_date TEXT NOT NULL DEFAULT (date('now')),
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
   );
@@ -61,6 +62,17 @@ db.exec(`
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
   );
   CREATE INDEX IF NOT EXISTS idx_suppliers_date ON suppliers(work_date);
+  CREATE TABLE IF NOT EXISTS supplier_daily_ratings (
+    supplier_id INTEGER NOT NULL REFERENCES suppliers(id),
+    work_date TEXT NOT NULL,
+    rating INTEGER NOT NULL CHECK (rating BETWEEN 1 AND 5),
+    rating_note TEXT NOT NULL DEFAULT '',
+    rated_by INTEGER NOT NULL REFERENCES users(id),
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (supplier_id,work_date)
+  );
+  CREATE INDEX IF NOT EXISTS idx_supplier_daily_ratings_date ON supplier_daily_ratings(work_date,supplier_id);
   CREATE TABLE IF NOT EXISTS reports (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     type TEXT NOT NULL,
@@ -75,6 +87,26 @@ db.exec(`
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
   );
+  CREATE TABLE IF NOT EXISTS warehouses (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    region TEXT NOT NULL,
+    name TEXT NOT NULL COLLATE NOCASE,
+    created_by INTEGER NOT NULL REFERENCES users(id),
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE(region,name)
+  );
+  CREATE TABLE IF NOT EXISTS kurut_returns (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    work_date TEXT NOT NULL,
+    packages_count INTEGER NOT NULL CHECK (packages_count > 0),
+    kurut_type TEXT NOT NULL,
+    batch_number TEXT NOT NULL,
+    author_name TEXT NOT NULL,
+    warehouse_id INTEGER REFERENCES warehouses(id),
+    submission_id TEXT,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+  );
+  CREATE INDEX IF NOT EXISTS idx_kurut_returns_date ON kurut_returns(work_date, created_at);
   CREATE INDEX IF NOT EXISTS idx_reports_type_date ON reports(type, created_at);
   CREATE TABLE IF NOT EXISTS report_history (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -139,8 +171,12 @@ db.exec(`
 `);
 
 const tableColumns = (table) => db.prepare(`PRAGMA table_info(${table})`).all().map(column => column.name);
+if (!tableColumns('kurut_returns').includes('warehouse_id')) db.exec('ALTER TABLE kurut_returns ADD COLUMN warehouse_id INTEGER REFERENCES warehouses(id)');
+if (!tableColumns('kurut_returns').includes('submission_id')) db.exec('ALTER TABLE kurut_returns ADD COLUMN submission_id TEXT');
+if (!tableColumns('kurut_returns').includes('return_reason')) db.exec("ALTER TABLE kurut_returns ADD COLUMN return_reason TEXT NOT NULL DEFAULT ''");
 if (!tableColumns('reports').includes('is_demo')) db.exec('ALTER TABLE reports ADD COLUMN is_demo INTEGER NOT NULL DEFAULT 0');
 if (!tableColumns('parties').includes('supplier_id')) db.exec('ALTER TABLE parties ADD COLUMN supplier_id INTEGER REFERENCES suppliers(id)');
+if (!tableColumns('parties').includes('received_kg')) db.exec('ALTER TABLE parties ADD COLUMN received_kg REAL CHECK (received_kg IS NULL OR received_kg > 0)');
 if (!tableColumns('parties').includes('is_demo')) db.exec('ALTER TABLE parties ADD COLUMN is_demo INTEGER NOT NULL DEFAULT 0');
 if (!tableColumns('journal_entries').includes('is_demo')) db.exec('ALTER TABLE journal_entries ADD COLUMN is_demo INTEGER NOT NULL DEFAULT 0');
 if (!tableColumns('suppliers').includes('collection_place')) db.exec("ALTER TABLE suppliers ADD COLUMN collection_place TEXT NOT NULL DEFAULT 'Основная точка приёмки'");
@@ -223,34 +259,6 @@ if (userTable?.sql?.includes("CHECK (role IN")) {
   db.exec('PRAGMA foreign_keys = ON');
 }
 
-const journalSeed = [
-  ['БК-Ж01','Входной контроль сырья','Приёмка творога и сузмы','Сырьё и производство'],
-  ['БК-Ж02','Входной контроль соли и упаковки','Проверка материалов','Сырьё и производство'],
-  ['БК-Ж03','Температура хранения сырья','Холодильные камеры','Сырьё и производство'],
-  ['БК-Ж04','Замес и прослеживаемость сырья','Партии и рецептура','Сырьё и производство'],
-  ['БК-Ж05','Контроль формования','Размер и вес','Сырьё и производство'],
-  ['БК-Ж06','Контроль режима сушки','Температура и влажность','Сырьё и производство'],
-  ['БК-Ж07','Влажность, pH и активность воды','Лабораторные показатели','Сырьё и производство'],
-  ['БК-Ж08','Контроль упаковки и маркировки','Этикетка и вакуум','Упаковка и выпуск'],
-  ['БК-Ж09','Приёмка и выпуск готовой продукции','Разрешение на отгрузку','Упаковка и выпуск'],
-  ['БК-Ж10','Условия хранения готовой продукции','Склад готовой продукции','Упаковка и выпуск'],
-  ['БК-Ж11','Отбор контрольных образцов','Образцы партий','Упаковка и выпуск'],
-  ['БК-Ж12','Наблюдение за контрольными образцами','Сроки хранения','Упаковка и выпуск'],
-  ['БК-Ж13','Лабораторный контроль продукции','Протоколы анализов','Санитария и ХАССП'],
-  ['БК-Ж14','Контроль воды и санитарных смывов','Санитарные нормы','Санитария и ХАССП'],
-  ['БК-Ж15','Мойка и дезинфекция оборудования','Оборудование','Санитария и ХАССП'],
-  ['БК-Ж16','Уборка и дезинфекция помещений','Помещения','Санитария и ХАССП'],
-  ['БК-Ж17','Приготовление и контроль растворов','Концентрация растворов','Санитария и ХАССП'],
-  ['БК-Ж18','Предсменный санитарный осмотр','Допуск сотрудников','Санитария и ХАССП'],
-  ['БК-Ж19','Удаление отходов','Журнал отходов','Санитария и ХАССП'],
-  ['БК-Ж20','Проверка измерительных приборов','Поверка приборов','Санитария и ХАССП'],
-  ['БК-Ж21','Отгрузка и прослеживаемость','Доставка в цех','Упаковка и выпуск'],
-  ['БК-Ж22','Контроль ККТ по плану ХАССП','Критические точки','Санитария и ХАССП'],
-  ['БК-Ж23','Учёт выпуска, брака и потерь','Итоги смены','Санитария и ХАССП']
-];
-const insertJournal = db.prepare('INSERT OR IGNORE INTO journals (code,title,description,category) VALUES (?,?,?,?)');
-journalSeed.forEach((journal) => insertJournal.run(...journal));
-
 const insertUser = db.prepare('INSERT INTO users (name,email,password_hash,role) VALUES (?,?,?,?)');
 if (process.env.NODE_ENV === 'production') {
   if (!db.prepare("SELECT id FROM users WHERE role='admin'").get()) {
@@ -264,22 +272,6 @@ if (process.env.NODE_ENV === 'production') {
 } else {
   const admin = db.prepare('SELECT id FROM users WHERE email = ?').get('admin@baraka.kz');
   if (!admin) insertUser.run('Администратор', 'admin@baraka.kz', bcrypt.hashSync('Baraka123!', 10), 'admin');
-  const demoUsers = [
-    ['Айдана Сарсенова', 'technologist@baraka.kz', 'technologist'],
-    ['Данияр Ибрагимов', 'otk@baraka.kz', 'otk'],
-    ['Меруерт Ермекова', 'sanitation@baraka.kz', 'sanitation'],
-    ['Руслан Омаров', 'dryer@baraka.kz', 'dryer'],
-    ['Алия Нуртаева', 'shipping@baraka.kz', 'shipping'],
-    ['Директор производства', 'director@baraka.kz', 'manager'],
-    ['Бекзат Ахметов', 'raw.materials@baraka.kz', 'technologist'],
-    ['Нурлан Касымов', 'packaging@baraka.kz', 'otk'],
-    ['Жанар Тлеубаева', 'warehouse@baraka.kz', 'shipping']
-  ];
-  demoUsers.forEach(([name, email, role]) => {
-    if (!db.prepare('SELECT id FROM users WHERE email=?').get(email)) {
-      insertUser.run(name, email, bcrypt.hashSync('Baraka123!', 10), role);
-    }
-  });
 }
 
 export default db;
