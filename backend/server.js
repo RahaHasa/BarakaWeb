@@ -14,6 +14,7 @@ if (process.env.NODE_ENV === 'production' && (!process.env.JWT_SECRET || process
 const jwtSecret = process.env.JWT_SECRET || 'baraka-development-secret-change-me';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const publicUser = (user) => ({ id: user.id, name: user.name, email: user.email, role: user.role, isActive: Boolean(user.is_active) });
+const allowedOrigins = (process.env.CORS_ORIGINS || 'http://localhost:5173').split(',').map(origin => origin.trim()).filter(Boolean);
 const roleNames = { admin: 'Администратор', manager: 'Директор производства', technologist: 'Технолог', returns: 'Сотрудник по возвратам', otk: 'ОТК / журнал качества', sanitation: 'Сотрудник по дезинфекции', dryer: 'Сотрудник сушилки', shipping: 'Сотрудник отгрузки', operator: 'ОТК / журнал качества', laboratory: 'Технолог' };
 const kazakhstanRegions = [
   'Абайская область', 'Акмолинская область', 'Актюбинская область', 'Алматинская область',
@@ -52,6 +53,20 @@ function nextPartyNumber(rawMaterial, workDate) {
   return `${prefix}${String(next).padStart(2, '0')}`;
 }
 
+app.use((req, res, next) => {
+  const origin = req.get('Origin');
+  if (origin && allowedOrigins.includes(origin)) {
+    res.setHeader('Access-Control-Allow-Origin', origin);
+    res.vary('Origin');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, HEAD, POST, PATCH, DELETE, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+  }
+  if (req.method === 'OPTIONS') {
+    if (origin && !allowedOrigins.includes(origin)) return res.status(403).json({ message: 'Origin not allowed' });
+    return res.sendStatus(204);
+  }
+  next();
+});
 app.use(express.json({ limit: '1mb' }));
 app.get('/api/health', (_req, res) => res.json({ status: 'ok', service: 'baraka-control', database: 'sqlite' }));
 function auth(req, res, next) {

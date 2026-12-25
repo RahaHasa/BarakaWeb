@@ -8,6 +8,9 @@ import {
 import './styles.css';
 import logo from './photo/baraka.jpeg';
 
+const API_BASE_URL = (import.meta.env.VITE_API_URL || '').replace(/\/+$/, '');
+const apiFetch = (path, options) => window.fetch(`${API_BASE_URL}${path}`, options);
+
 const stages = [
   ['Приёмка сырья', ClipboardCheck, 'Проверка поставщика, творога и сузмы'],
   ['ОТК сырья', ShieldCheck, 'Температура, внешний вид и документы'],
@@ -131,7 +134,7 @@ function Login({ onAuth, onBack }) {
   const submit = async event => {
     event.preventDefault(); setLoading(true); setError('');
     try {
-      const response = await fetch('/api/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(form) });
+      const response = await apiFetch('/api/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(form) });
       const data = await response.json(); if (!response.ok) throw new Error(data.message || 'Ошибка входа');
       onAuth(data.user, data.token);
     } catch (requestError) { setError(requestError.message); } finally { setLoading(false); }
@@ -177,21 +180,21 @@ function Header({ title, user, token, onMenu, selectedDate, onDateChange, setAct
   const [notifications, setNotifications] = useState([]);
   const [unread, setUnread] = useState(0);
   const [open, setOpen] = useState(false);
-  const load = () => fetch('/api/notifications', { headers: { Authorization: `Bearer ${token}` } }).then(r => r.json()).then(data => { setNotifications(data.notifications || []); setUnread(data.unread || 0); });
+  const load = () => apiFetch('/api/notifications', { headers: { Authorization: `Bearer ${token}` } }).then(r => r.json()).then(data => { setNotifications(data.notifications || []); setUnread(data.unread || 0); });
   useEffect(() => {
     if (user.role === 'returns') return;
     load();
     const timer = window.setInterval(load, 15000);
     return () => window.clearInterval(timer);
   }, [token, user.role]);
-  const markRead = async () => { await fetch('/api/notifications/read', { method: 'POST', headers: { Authorization: `Bearer ${token}` } }); setUnread(0); setNotifications(items => items.map(item => ({ ...item, isRead: 1 }))); };
+  const markRead = async () => { await apiFetch('/api/notifications/read', { method: 'POST', headers: { Authorization: `Bearer ${token}` } }); setUnread(0); setNotifications(items => items.map(item => ({ ...item, isRead: 1 }))); };
   const openLink = link => { if (link) setActive(link); setOpen(false); };
   return <header className="topbar"><div><button className="mobile-menu" onClick={onMenu} aria-label="Открыть меню"><Menu size={21} /></button><h1>{title}</h1><span className="date-label">{displayDate}</span></div><div className="top-actions"><label className="header-calendar" title="Выбрать дату"><CalendarDays size={17} /><input type="date" value={selectedDate} onChange={event => onDateChange(event.target.value)} /></label>{user.role !== 'returns' && <div className="notification-wrap"><button className="icon-btn" type="button" onClick={() => { setOpen(value => !value); if (!open) markRead(); }} aria-label="Уведомления"><Bell size={18} />{unread > 0 && <i />}</button>{open && <div className="notification-panel"><div className="notification-head"><b>Уведомления</b><span>{notifications.length}</span></div>{notifications.length ? notifications.map(item => <button type="button" className={`notification-item ${item.isRead ? '' : 'unread'}`} key={item.id} onClick={() => openLink(item.link)}><span className="notification-dot" /><div><b>{item.title}</b><p>{item.message}</p><small>{new Date(item.createdAt).toLocaleString('ru-RU')}</small></div></button>) : <p className="notification-empty">Новых изменений пока нет.</p>}</div>}</div>}<div className="top-user"><div className="avatar">{user.name.slice(0, 2)}</div><span>{user.name}</span><ChevronDown size={15} /></div></div></header>;
 }
 
 function Overview({ setActive, token, selectedDate }) {
   const [dashboard, setDashboard] = useState(null);
-  useEffect(() => { fetch(`/api/dashboard?date=${selectedDate}`, { headers: { Authorization: `Bearer ${token}` } }).then(r => r.json()).then(setDashboard); }, [token, selectedDate]);
+  useEffect(() => { apiFetch(`/api/dashboard?date=${selectedDate}`, { headers: { Authorization: `Bearer ${token}` } }).then(r => r.json()).then(setDashboard); }, [token, selectedDate]);
   const totals = dashboard?.totals || {};
   const incoming = dashboard?.incoming || {};
   const submitted = totals.submitted || 0;
@@ -271,14 +274,14 @@ function Parties({ token, selectedDate }) {
   const material = { curd: 'Творог', suzme: 'Сузме' };
   const availableSuppliers = suppliers.filter(supplier => supplier.rawMaterial === form.rawMaterial);
   const load = async () => {
-    const response = await fetch(`/api/parties?date=${selectedDate}`, { headers });
+    const response = await apiFetch(`/api/parties?date=${selectedDate}`, { headers });
     const data = await response.json();
     if (!response.ok) throw new Error(data.message || 'Не удалось загрузить партии');
     setParties(data.parties || []);
   };
   useEffect(() => { load().catch(error => setNotice(error.message)); setTrace(null); }, [token, selectedDate]);
   useEffect(() => {
-    fetch('/api/suppliers', { headers }).then(async response => {
+    apiFetch('/api/suppliers', { headers }).then(async response => {
       const data = await response.json();
       if (!response.ok) throw new Error(data.message || 'Не удалось загрузить поставщиков');
       setSuppliers(data.suppliers || []);
@@ -287,7 +290,7 @@ function Parties({ token, selectedDate }) {
   useEffect(() => {
     const requestId = ++numberRequest.current;
     const rawMaterial = form.rawMaterial;
-    fetch(`/api/parties/next-number?date=${selectedDate}&rawMaterial=${rawMaterial}`, { headers })
+    apiFetch(`/api/parties/next-number?date=${selectedDate}&rawMaterial=${rawMaterial}`, { headers })
       .then(async response => {
         const data = await response.json();
         if (!response.ok) throw new Error(data.message || 'Не удалось получить номер партии');
@@ -302,7 +305,7 @@ function Parties({ token, selectedDate }) {
     setSaving(true);
     setNotice('');
     try {
-      const response = await fetch('/api/parties', {
+      const response = await apiFetch('/api/parties', {
         method: 'POST',
         headers: { ...headers, 'Content-Type': 'application/json' },
         body: JSON.stringify({ ...form, workDate: selectedDate })
@@ -320,7 +323,7 @@ function Parties({ token, selectedDate }) {
   };
   const openTrace = async id => {
     try {
-      const response = await fetch(`/api/parties/${id}/traceability`, { headers });
+      const response = await apiFetch(`/api/parties/${id}/traceability`, { headers });
       const data = await response.json();
       if (!response.ok) throw new Error(data.message || 'Не удалось загрузить историю партии');
       setTrace(data);
@@ -331,7 +334,7 @@ function Parties({ token, selectedDate }) {
   const remove = async id => {
     if (!window.confirm('Удалить эту партию? Удаление невозможно, если к партии привязаны отчёты.')) return;
     try {
-      const response = await fetch(`/api/parties/${id}`, { method: 'DELETE', headers });
+      const response = await apiFetch(`/api/parties/${id}`, { method: 'DELETE', headers });
       const data = await response.json();
       if (!response.ok) throw new Error(data.message || 'Не удалось удалить партию');
       setNotice(data.message);
@@ -414,12 +417,12 @@ function UsersAdmin({ token }) {
   const [form, setForm] = useState({ name: '', email: '', password: '', role: 'technologist', isActive: true });
   const [error, setError] = useState('');
   const [showPassword, setShowPassword] = useState(false);
-  const load = () => fetch('/api/users', { headers: { Authorization: `Bearer ${token}` } }).then(r => r.json()).then(d => setUsers(d.users || []));
+  const load = () => apiFetch('/api/users', { headers: { Authorization: `Bearer ${token}` } }).then(r => r.json()).then(d => setUsers(d.users || []));
   useEffect(() => { load(); }, [token]);
   const closeModal = () => { setShowForm(false); setEditing(null); setError(''); setShowPassword(false); setForm({ name: '', email: '', password: '', role: 'technologist', isActive: true }); };
   const create = async e => {
     e.preventDefault(); setError('');
-    const r = await fetch('/api/users', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify(form) });
+    const r = await apiFetch('/api/users', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify(form) });
     const d = await r.json();
     if (!r.ok) return setError(d.message);
     closeModal(); load();
@@ -432,7 +435,7 @@ function UsersAdmin({ token }) {
     e.preventDefault(); setError('');
     const body = { name: form.name, email: form.email, role: form.role, isActive: form.isActive };
     if (form.password) body.password = form.password;
-    const r = await fetch(`/api/users/${editing.id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify(body) });
+    const r = await apiFetch(`/api/users/${editing.id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify(body) });
     const d = await r.json();
     if (!r.ok) return setError(d.message);
     closeModal(); load();
@@ -459,8 +462,8 @@ function Reports({ token, user, selectedDate }) {
   const [parties, setParties] = useState([]);
   const [editing, setEditing] = useState(null);
   const [notice, setNotice] = useState(''); const [submittedReports, setSubmittedReports] = useState([]); const fields = reportFields[type] || reportFields.technologist;
-  useEffect(() => { fetch(`/api/reports?date=${selectedDate}`, { headers: { Authorization: `Bearer ${token}` } }).then(response => response.json()).then(data => setSubmittedReports(data.reports || [])); }, [token, selectedDate]);
-  useEffect(() => { fetch(`/api/parties?date=${selectedDate}`, { headers: { Authorization: `Bearer ${token}` } }).then(async response => { const data = await response.json(); if (!response.ok) throw new Error(data.message || 'Не удалось загрузить партии'); return data; }).then(data => { const nextParties = data.parties || []; setParties(nextParties); setForm(current => editing ? current : ({ ...current, partyId: nextParties[0]?.id || '', partyNumber: nextParties[0]?.number || '' })); }).catch(error => setNotice(error.message)); }, [token, selectedDate, editing]);
+  useEffect(() => { apiFetch(`/api/reports?date=${selectedDate}`, { headers: { Authorization: `Bearer ${token}` } }).then(response => response.json()).then(data => setSubmittedReports(data.reports || [])); }, [token, selectedDate]);
+  useEffect(() => { apiFetch(`/api/parties?date=${selectedDate}`, { headers: { Authorization: `Bearer ${token}` } }).then(async response => { const data = await response.json(); if (!response.ok) throw new Error(data.message || 'Не удалось загрузить партии'); return data; }).then(data => { const nextParties = data.parties || []; setParties(nextParties); setForm(current => editing ? current : ({ ...current, partyId: nextParties[0]?.id || '', partyNumber: nextParties[0]?.number || '' })); }).catch(error => setNotice(error.message)); }, [token, selectedDate, editing]);
   const update = (key, value) => setForm(current => ({ ...current, [key]: value })); const changeRawMaterial = value => setForm(current => ({ ...current, rawMaterial: value, partyId: '', partyNumber: '' })); const changeParty = value => { const party = parties.find(item => String(item.id) === String(value)); setForm(current => ({ ...current, partyId: value, partyNumber: party?.number || '' })); };
   const planPercent = form.planKg && form.actualOutputKg ? Math.round(Number(form.actualOutputKg) / Number(form.planKg) * 100) : null;
   const lossPercent = form.loadKg && form.afterKg ? ((Number(form.loadKg) - Number(form.afterKg)) / Number(form.loadKg) * 100).toFixed(1) : null;
@@ -521,7 +524,7 @@ function Reports({ token, user, selectedDate }) {
       setNotice(exportError.message || 'Не удалось создать файл Excel');
     }
   };
-  const loadSubmitted = () => fetch(`/api/reports?date=${selectedDate}`, { headers: { Authorization: `Bearer ${token}` } }).then(response => response.json()).then(data => setSubmittedReports(data.reports || []));
+  const loadSubmitted = () => apiFetch(`/api/reports?date=${selectedDate}`, { headers: { Authorization: `Bearer ${token}` } }).then(response => response.json()).then(data => setSubmittedReports(data.reports || []));
   const startEdit = report => {
     const payload = report.payload || {};
     const party = parties.find(item => item.number === report.partyNumber);
@@ -540,7 +543,7 @@ function Reports({ token, user, selectedDate }) {
     const body = editing
       ? JSON.stringify({ status: 'submitted', payload, comment: form.comment })
       : JSON.stringify({ type, shift: form.shift, partyId: form.partyId, workDate: selectedDate, status: 'submitted', payload, comment: form.comment });
-    const response = await fetch(url, { method, headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body });
+    const response = await apiFetch(url, { method, headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body });
     const data = await response.json();
     if (!response.ok) return setNotice(data.message);
     setNotice(editing ? 'Изменения отчёта сохранены в базе' : 'Рабочий отчёт отправлен и сохранён в базе');
@@ -569,7 +572,7 @@ function Suppliers({ token, user }) {
   const headers = { Authorization: `Bearer ${token}` };
   const material = { curd: 'Творог', suzme: 'Сузме', salt: 'Соль', packaging: 'Упаковка', other: 'Другое' };
   const load = async () => {
-    const response = await fetch('/api/suppliers', { headers });
+    const response = await apiFetch('/api/suppliers', { headers });
     const data = await response.json();
     if (!response.ok) throw new Error(data.message || 'Не удалось загрузить справочник поставщиков');
     setSuppliers(data.suppliers || []);
@@ -577,7 +580,7 @@ function Suppliers({ token, user }) {
   const loadMonthlyRatings = async () => {
     setRatingsLoading(true);
     try {
-      const response = await fetch(`/api/suppliers/ratings?month=${ratingMonth}`, { headers });
+      const response = await apiFetch(`/api/suppliers/ratings?month=${ratingMonth}`, { headers });
       const data = await response.json();
       if (!response.ok) throw new Error(data.message || 'Не удалось загрузить оценки поставщиков');
       setMonthlyData({ dailyRatings: data.dailyRatings || [], summaries: data.summaries || [] });
@@ -591,7 +594,7 @@ function Suppliers({ token, user }) {
     event.preventDefault();
     setNotice('');
     try {
-      const response = await fetch('/api/suppliers', {
+      const response = await apiFetch('/api/suppliers', {
         method: 'POST',
         headers: { ...headers, 'Content-Type': 'application/json' },
         body: JSON.stringify(form)
@@ -607,7 +610,7 @@ function Suppliers({ token, user }) {
   };
   const remove = async id => {
     try {
-      const previewResponse = await fetch(`/api/suppliers/${id}/deletion-preview`, { headers });
+      const previewResponse = await apiFetch(`/api/suppliers/${id}/deletion-preview`, { headers });
       const preview = await previewResponse.json();
       if (!previewResponse.ok) throw new Error(preview.message || 'Не удалось проверить связи поставщика');
       const partyDetails = preview.parties.map(party => {
@@ -620,7 +623,7 @@ function Suppliers({ token, user }) {
         ? `Поставщик: ${preview.supplier.name}\n\nСвязанные партии и отчёты:\n${partyDetails}\n\nБудут удалены: ${linkedSummary}\n\nУдаление безвозвратное. Нажмите ОК, чтобы удалить поставщика и все связанные данные.`
         : `У поставщика «${preview.supplier.name}» нет связанных партий и отчётов.\n\nУдалить поставщика?`;
       if (!window.confirm(confirmation)) return;
-      const response = await fetch(`/api/suppliers/${id}`, {
+      const response = await apiFetch(`/api/suppliers/${id}`, {
         method: 'DELETE',
         headers: { ...headers, 'Content-Type': 'application/json' },
         body: JSON.stringify({ confirm: true })
@@ -638,7 +641,7 @@ function Suppliers({ token, user }) {
     setSavingRatingKey(key);
     setNotice('');
     try {
-      const response = await fetch(`/api/suppliers/${item.supplierId}/daily-rating`, {
+      const response = await apiFetch(`/api/suppliers/${item.supplierId}/daily-rating`, {
         method: 'PATCH',
         headers: { ...headers, 'Content-Type': 'application/json' },
         body: JSON.stringify({ workDate: item.workDate, rating: Number(value) })
@@ -828,15 +831,15 @@ function KurutReturns({ token, selectedDate }) {
   const [addingWarehouse, setAddingWarehouse] = useState(false);
   const headers = { Authorization: `Bearer ${token}` };
   const load = async () => {
-    const response = await fetch(`/api/kurut-returns?date=${selectedDate}`, { headers });
+    const response = await apiFetch(`/api/kurut-returns?date=${selectedDate}`, { headers });
     const data = await response.json();
     if (!response.ok) throw new Error(data.message || 'Не удалось загрузить возвраты');
     setReturns(data.returns || []);
   };
   const loadCatalogs = async () => {
     const [regionsResponse, warehousesResponse] = await Promise.all([
-      fetch('/api/regions', { headers }),
-      fetch('/api/warehouses', { headers })
+      apiFetch('/api/regions', { headers }),
+      apiFetch('/api/warehouses', { headers })
     ]);
     const [regionsData, warehousesData] = await Promise.all([regionsResponse.json(), warehousesResponse.json()]);
     if (!regionsResponse.ok) throw new Error(regionsData.message || 'Не удалось загрузить регионы');
@@ -850,7 +853,7 @@ function KurutReturns({ token, selectedDate }) {
   const addWarehouse = async () => {
     setAddingWarehouse(true); setError(''); setNotice('');
     try {
-      const response = await fetch('/api/warehouses', {
+      const response = await apiFetch('/api/warehouses', {
         method: 'POST',
         headers: { ...headers, 'Content-Type': 'application/json' },
         body: JSON.stringify({ region, name: newWarehouseName })
@@ -894,7 +897,7 @@ function KurutReturns({ token, selectedDate }) {
       if (!items.length) throw new Error('Укажите количество хотя бы для одного товара');
       const missingReasonItem = items.find(item => !item.reason);
       if (missingReasonItem) throw new Error(`Укажите понятную причину возврата для товара «${missingReasonItem.product}»`);
-      const response = await fetch('/api/kurut-returns', {
+      const response = await apiFetch('/api/kurut-returns', {
         method: 'POST',
         headers: { ...headers, 'Content-Type': 'application/json' },
         body: JSON.stringify({ warehouseId: Number(warehouseId), batchNumber, items, workDate: selectedDate })
@@ -1094,7 +1097,7 @@ function App() {
   const logout = () => { localStorage.clear(); setUser(null); setToken(''); navigateTo('/', true); };
   useEffect(() => {
     if (!token) return;
-    fetch('/api/auth/me', { headers: { Authorization: `Bearer ${token}` } })
+    apiFetch('/api/auth/me', { headers: { Authorization: `Bearer ${token}` } })
       .then(async response => {
         if (!response.ok) return logout();
         const data = await response.json();
