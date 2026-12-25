@@ -4,7 +4,7 @@
   "version": "1.0.0",
   "type": "module",
   "scripts": {
-    "install:all": "npm install --prefix frontend && npm install --prefix backend",
+    "install:all": "npm install && npm install --prefix frontend && npm install --prefix backend",
     "dev": "concurrently -k \"npm run dev --prefix frontend\" \"npm run dev --prefix backend\"",
     "build": "npm run build --prefix frontend",
     "start": "npm run start --prefix backend"
@@ -13,6 +13,7 @@
     "concurrently": "^9.1.2"
   },
   "dependencies": {
-    "bcryptjs": "^2.4.3"
+    "bcryptjs": "^2.4.3",
+    "pg": "^8.23.1"
   }
 }

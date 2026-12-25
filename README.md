@@ -15,8 +15,10 @@ BARAKA WEB/
 ├── backend/               # Express API + JWT авторизация
 │   ├── server.js
 │   └── package.json
-├── database/              # SQLite база и создание таблиц
-│   └── db.js
+├── database/              # SQLite для разработки и PostgreSQL для production
+│   ├── connection.js
+│   ├── db.js
+│   └── postgres.js
 ├── package.json           # команды запуска всего проекта
 └── .gitignore
 ```
@@ -56,15 +58,15 @@ npm start
 
 ### Размещение: Vercel frontend + Render backend
 
-Vercel раздаёт статическую сборку интерфейса; API и SQLite запускаются отдельным Docker-сервисом в Render. Для проекта Vercel выберите Framework Preset **Vite** и Root Directory `frontend`; [`frontend/vercel.json`](./frontend/vercel.json) настраивает переходы React-маршрутов. `render.yaml` описывает backend, health check и постоянный диск через `Dockerfile.render`. Постоянный диск Render доступен на платных планах; проверьте стоимость перед созданием сервиса.
+Vercel раздаёт статический интерфейс; API работает в Render, локальная разработка использует SQLite, а production — PostgreSQL. Для Vercel выберите Framework Preset **Vite** и Root Directory `frontend`; [`frontend/vercel.json`](./frontend/vercel.json) настраивает переходы React-маршрутов. `render.yaml` создаёт бесплатный web service и бесплатный PostgreSQL в Frankfurt.
 
-1. В Render создайте **Blueprint** из публичного репозитория `RahaHasa/BarakaWeb` и ветки `main`. Проверьте конфигурацию и стоимость, затем подтвердите создание сервиса и диска.
-2. При настройке Blueprint Render попросит `BOOTSTRAP_ADMIN_EMAIL` и `BOOTSTRAP_ADMIN_PASSWORD`. Укажите свой адрес и временный пароль длиной не менее 12 символов непосредственно в Render — не отправляйте секреты в чат. `JWT_SECRET` создаётся конфигурацией автоматически; SQLite хранится на смонтированном диске в `/var/data/baraka.sqlite`.
-3. Дождитесь успешного Render deploy и проверьте `https://<имя-сервиса>.onrender.com/api/health`. Первый production-запуск создаёт указанного администратора в пустой базе; демо-данные не создаются.
+1. В Render создайте **Blueprint** из публичного репозитория `RahaHasa/BarakaWeb` и ветки `main`.
+2. При настройке Blueprint задайте `BOOTSTRAP_ADMIN_EMAIL` и `BOOTSTRAP_ADMIN_PASSWORD` непосредственно в Render; пароль должен быть длиной не менее 12 символов. Не отправляйте секреты в чат. `JWT_SECRET` генерируется автоматически.
+3. Дождитесь успешного Render deploy и проверьте `https://<имя-сервиса>.onrender.com/api/health`. Первый production-запуск создаёт администратора в пустом PostgreSQL; демо-данные не создаются.
 4. В Vercel откройте проект сайта и в **Settings → Environment Variables** добавьте `VITE_API_URL` со значением `https://<имя-сервиса>.onrender.com` (без `/api` в конце). Примените переменную к Production и запустите **Redeploy**.
 5. Проверьте вход на `https://barakaweb.vercel.app/`, затем смените временный пароль администратора. Для другого frontend-домена добавьте его origin в `CORS_ORIGINS` Render, перезапустите backend и повторно соберите Vercel frontend.
 
-При первом размещении база будет пустой: локальный `database/baraka.sqlite` намеренно не входит в Git и Docker-образ. Перенос существующих записей нужно выполнить отдельно после выбора хостинга и согласования безопасной передачи резервной копии.
+Важно: Render Free PostgreSQL автоматически удаляется через 30 дней после создания, а бесплатный web service может засыпать после бездействия. До окончания 30 дней экспортируйте базу и перенесите её на другой хостинг или платный тариф. Локальный `database/baraka.sqlite` намеренно не входит в Git и Docker-образ.
 
 ## База данных
 
@@ -74,7 +76,7 @@ SQLite-файл создаётся автоматически здесь:
 database/baraka.sqlite
 ```
 
-При первом запуске создаются таблицы пользователей, ролей, партий, поставщиков, отчётов, измерений, CAPA-действий и истории изменений.
+При первом локальном запуске создаются SQLite-таблицы пользователей, ролей, партий, поставщиков, отчётов, измерений, CAPA-действий и истории изменений. В production backend подключается к PostgreSQL через `DATABASE_URL`; локальная SQLite-база для опубликованного сайта не используется.
 
 Регистрации на публичном сайте нет. Нового сотрудника создаёт администратор в разделе «Пользователи» внутри рабочей системы.
 
@@ -87,7 +89,7 @@ Email: admin@baraka.kz
 
 Не используйте эти данные на опубликованном сайте. В production первый администратор создаётся из `BOOTSTRAP_ADMIN_EMAIL` и `BOOTSTRAP_ADMIN_PASSWORD`.
 
-Frontend обращается к backend через Vite proxy `/api`. Backend хранит пользователей, партии, отчёты, измерения и историю в SQLite, пароли хешируются bcrypt, доступ защищён JWT.
+Frontend обращается к backend через Vite proxy `/api`. Backend хранит пользователей, партии, отчёты, измерения и историю в SQLite локально и в PostgreSQL в production. Пароли хешируются bcrypt, доступ защищён JWT.
 
 Рабочие типы отчётов:
 
