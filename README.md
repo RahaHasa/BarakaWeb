@@ -56,7 +56,7 @@ npm start
 
 ### Размещение: Vercel frontend + Render backend
 
-Vercel раздаёт статическую сборку интерфейса; API и SQLite запускаются отдельным Docker-сервисом в Render. Файл `vercel.json` настраивает frontend-сборку и переходы React-маршрутов, а `render.yaml` описывает backend, health check и постоянный диск через `Dockerfile.render`. Постоянный диск Render доступен на платных планах; проверьте стоимость перед созданием сервиса.
+Vercel раздаёт статическую сборку интерфейса; API и SQLite запускаются отдельным Docker-сервисом в Render. Для проекта Vercel выберите Framework Preset **Vite** и Root Directory `frontend`; [`frontend/vercel.json`](./frontend/vercel.json) настраивает переходы React-маршрутов. `render.yaml` описывает backend, health check и постоянный диск через `Dockerfile.render`. Постоянный диск Render доступен на платных планах; проверьте стоимость перед созданием сервиса.
 
 1. В Render создайте **Blueprint** из публичного репозитория `RahaHasa/BarakaWeb` и ветки `main`. Проверьте конфигурацию и стоимость, затем подтвердите создание сервиса и диска.
 2. При настройке Blueprint Render попросит `BOOTSTRAP_ADMIN_EMAIL` и `BOOTSTRAP_ADMIN_PASSWORD`. Укажите свой адрес и временный пароль длиной не менее 12 символов непосредственно в Render — не отправляйте секреты в чат. `JWT_SECRET` создаётся конфигурацией автоматически; SQLite хранится на смонтированном диске в `/var/data/baraka.sqlite`.
